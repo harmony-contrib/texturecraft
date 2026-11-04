@@ -69,6 +69,14 @@ impl Script {
     fn system_files(self) -> Vec<(std::path::PathBuf, u32)> {
         use std::path::PathBuf;
         let mut v: Vec<(PathBuf, u32)> = Vec::new();
+        #[cfg(target_env = "ohos")]
+        if self != Script::Arabic {
+            v.extend(
+                ["/system/fonts/HarmonyOS_Sans_SC.ttf", "/system/fonts/HarmonyOS_Sans_TC.ttf", "/system/fonts/HarmonyOS_Sans.ttf"]
+                    .map(|path| (PathBuf::from(path), 0)),
+            );
+        }
+
         if cfg!(windows) {
             let fonts = PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
             let files: &[&str] = match self {

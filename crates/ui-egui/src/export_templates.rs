@@ -339,7 +339,7 @@ pub fn import(app: &mut TextureCraftApp, preset: &ExportPreset) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 fn import_file(app: &mut TextureCraftApp, _ctx: &egui::Context) {
     let Some(path) = rfd::FileDialog::new().add_filter(tr("Export template"), &["json"]).pick_file() else { return };
     match texturecraft_engine::formats::load_preset(&path) {
@@ -365,7 +365,7 @@ fn export_file(app: &mut TextureCraftApp) {
 }
 
 /// Save `json` with the native dialog (Ok(None): cancelled).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 fn write_json(name: &str, json: &str) -> Result<Option<String>, String> {
     let Some(path) = rfd::FileDialog::new().add_filter(tr("Export template"), &["json"]).set_file_name(name).save_file() else { return Ok(None) };
     std::fs::write(&path, json).map_err(|e| e.to_string())?;
@@ -645,6 +645,16 @@ fn input_maps(ui: &mut Ui) {
             });
         }
     });
+}
+
+#[cfg(target_env = "ohos")]
+fn import_file(app: &mut TextureCraftApp, _ctx: &egui::Context) {
+    app.toast("Use the host app to choose an export template.", false);
+}
+
+#[cfg(target_env = "ohos")]
+fn write_json(_name: &str, _json: &str) -> Result<Option<String>, String> {
+    Err("Use the host app to save the export template.".into())
 }
 
 #[cfg(test)]

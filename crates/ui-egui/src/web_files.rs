@@ -11,10 +11,13 @@ use texturecraft_engine::Session;
 use texturecraft_engine::core::PROJECT_EXT;
 use texturecraft_engine::formats::ExportedFile;
 use texturecraft_engine::formats::export::sanitize_file_stem;
+#[cfg(not(target_env = "ohos"))]
 use texturecraft_engine::formats::mesh_import::MESH_EXTENSIONS;
 
 use crate::TextureCraftApp;
-use crate::i18n::{tr, trf};
+#[cfg(not(target_env = "ohos"))]
+use crate::i18n::tr;
+use crate::i18n::trf;
 
 /// What File › Open accepts: projects and meshes.
 pub const OPEN_EXTS: &[&str] = &[PROJECT_EXT, "glb", "gltf", "fbx", "dae", "usd", "usda", "usdc", "usdz", "abc", "obj", "ply", "stl"];
@@ -79,7 +82,7 @@ pub fn poll(app: &mut TextureCraftApp) {
 
 /// Bake mode: add high-definition meshes (or load the cage) with the native file dialog; in
 /// the browser they arrive on a later frame.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 pub fn import_bake_mesh(app: &mut TextureCraftApp, _ctx: &egui::Context, cage: bool) {
     let dialog = rfd::FileDialog::new().add_filter(tr("Meshes"), &MESH_EXTENSIONS);
     let paths = if cage { dialog.pick_file().into_iter().collect() } else { dialog.pick_files().unwrap_or_default() };
@@ -91,7 +94,7 @@ pub fn import_bake_mesh(app: &mut TextureCraftApp, _ctx: &egui::Context, cage: b
 
 /// Display settings › Import HDR: pick an equirect `.hdr`/`.exr`, import it as a resource and
 /// light the scene with it (in the browser the file arrives on a later frame).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 pub fn import_environment(app: &mut TextureCraftApp, _ctx: &egui::Context) {
     let Some(p) = rfd::FileDialog::new().add_filter(tr("HDR environments"), ENV_EXTS).pick_file() else { return };
     if let Some(r) = app.run("resource.import", serde_json::json!({ "path": p.display().to_string() }))
@@ -348,6 +351,16 @@ mod web {
         window.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 10_000).map_err(js)?;
         Ok(())
     }
+}
+
+#[cfg(target_env = "ohos")]
+pub fn import_bake_mesh(app: &mut TextureCraftApp, _ctx: &egui::Context, _cage: bool) {
+    app.toast("Use the host app to choose a mesh.", false);
+}
+
+#[cfg(target_env = "ohos")]
+pub fn import_environment(app: &mut TextureCraftApp, _ctx: &egui::Context) {
+    app.toast("Use the host app to choose an environment image.", false);
 }
 
 #[cfg(test)]

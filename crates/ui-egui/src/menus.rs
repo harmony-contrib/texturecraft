@@ -235,7 +235,8 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
 
 fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, item: &Item) {
     let on = enabled(app, item.id);
-    let mut b = egui::Button::new(tr(item.label));
+    let label = tr(item.label).replace("TextureCraft", app.display_name());
+    let mut b = egui::Button::new(label);
     if let Some(sc) = crate::keymap::shortcut_of(&app.ui.keymap, item.id) {
         b = b.shortcut_text(sc);
     }

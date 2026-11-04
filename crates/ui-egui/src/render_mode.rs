@@ -602,6 +602,7 @@ fn overlay(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, on_gpu: bool) {
 }
 
 /// Save the shown render as PNG.
+#[cfg(not(target_env = "ohos"))]
 fn save(app: &mut TextureCraftApp) {
     let Some((w, h, rgba)) = app.render.shown.clone() else { return };
     let Some(png) = crate::control::encode_png(w, h, rgba).map(|(_, _, png)| png) else {
@@ -634,4 +635,9 @@ impl RenderView {
 pub fn stop(app: &mut TextureCraftApp) {
     drop_gpu(app);
     app.render = RenderView::default();
+}
+
+#[cfg(target_env = "ohos")]
+fn save(app: &mut TextureCraftApp) {
+    app.toast("Use the host app to save the render.", false);
 }

@@ -8,22 +8,30 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["upstream-branding"]
+# Embedding hosts can omit the upstream trademark artwork.
+upstream-branding = []
+
 [dependencies]
 texturecraft-engine = { workspace = true }
 texturecraft-render = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
 egui = { workspace = true }
 craft-ui = { workspace = true }
-craft-window = { workspace = true }
-egui-phosphor = { version = "0.14", features = ["regular", "fill"] }
+# Keep the egui 0.37 icon adapter when consumed by git: dependency patches are not inherited.
+egui-phosphor = { path = "../../vendor/egui-phosphor", version = "0.14", features = ["regular", "fill"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rayon = { workspace = true }
 log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
-rfd = { workspace = true }
 zip = { workspace = true }
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+craft-window = { workspace = true }
+rfd = { workspace = true }
 
 # The OS UI language for the first run (MIT OR Apache-2.0; the browser asks `navigator.language`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

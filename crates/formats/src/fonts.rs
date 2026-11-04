@@ -44,6 +44,8 @@ fn font_dirs() -> Vec<PathBuf> {
         v
     } else {
         let mut v = vec![PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")];
+        #[cfg(target_env = "ohos")]
+        v.insert(0, PathBuf::from("/system/fonts"));
         v.extend(home.iter().flat_map(|h| [h.join(".local/share/fonts"), h.join(".fonts")]));
         v
     }

@@ -11,11 +11,15 @@
 //! overrides that, and Settings › Interface › System title bar brings the OS frame back on the
 //! next start. The web build has no window frame: the strip is the menu bar.
 
+#[cfg(not(target_env = "ohos"))]
 use craft_window::{Button, Frame, Layout};
 use egui::emath::GuiRounding as _;
-use egui::{Align, Color32, CursorIcon, Id, LayerId, Order, PointerButton, Rect, ResizeDirection, Sense, Stroke, Ui, ViewportCommand, pos2, vec2};
+use egui::{Align, Color32, Id, Rect, Ui, pos2, vec2};
+#[cfg(not(target_env = "ohos"))]
+use egui::{CursorIcon, LayerId, Order, PointerButton, ResizeDirection, Sense, Stroke, ViewportCommand};
 
 use crate::TextureCraftApp;
+#[cfg(not(target_env = "ohos"))]
 use crate::i18n::tr;
 use crate::theme::Tokens;
 
@@ -28,23 +32,28 @@ pub enum TitleBar {
     /// macOS: the traffic lights sit over the strip, which keeps room for them at its left.
     Integrated,
     /// No OS frame: the strip is the title bar, with the window buttons in this layout.
+    #[cfg(not(target_env = "ohos"))]
     App(Layout),
 }
 
 /// One caption button: as wide as Windows' own.
 pub const BUTTON_WIDTH: f32 = 46.0;
 /// The room at the strip's left for the macOS traffic lights (their width and the gaps around them).
+#[cfg(not(target_env = "ohos"))]
 const TRAFFIC_LIGHTS: f32 = 78.0;
 /// The app icon's side, in points.
 const ICON: f32 = 16.0;
 /// The space between the strip's edges (or its caption buttons) and its content.
 const PAD: f32 = 8.0;
 /// Resize zone thickness along an edge, and the side of a corner zone.
+#[cfg(not(target_env = "ohos"))]
 const EDGE: f32 = 5.0;
+#[cfg(not(target_env = "ohos"))]
 const CORNER: f32 = 12.0;
 
 /// The app icon's PNGs (`assets/app-icon/hicolor`), smallest first: the strip draws the one that
 /// fills [`ICON`] points at the screen's scale without being stretched.
+#[cfg(feature = "upstream-branding")]
 const ICONS: [(f32, &[u8]); 5] = [
     (16.0, include_bytes!("../../../assets/app-icon/hicolor/16x16/apps/ai.storyteller.texturecraft.png")),
     (24.0, include_bytes!("../../../assets/app-icon/hicolor/24x24/apps/ai.storyteller.texturecraft.png")),
@@ -53,9 +62,23 @@ const ICONS: [(f32, &[u8]); 5] = [
     (64.0, include_bytes!("../../../assets/app-icon/hicolor/64x64/apps/ai.storyteller.texturecraft.png")),
 ];
 
+#[cfg(not(feature = "upstream-branding"))]
+const ICONS: [(f32, &[u8]); 0] = [];
+
 impl TitleBar {
+    #[cfg(target_env = "ohos")]
+    pub fn decide(_system: bool) -> TitleBar {
+        TitleBar::System
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub fn viewport(&self, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+        builder
+    }
+
     /// Decide who draws the title bar; call once at startup, before the window is created.
     /// `system` is Settings › Interface › System title bar.
+    #[cfg(not(target_env = "ohos"))]
     pub fn decide(system: bool) -> TitleBar {
         let choice = craft_window::Choice::probe(craft_window::Prefix::new("TEXTURECRAFT"));
         Self::from_choice(choice.frame(), choice.overridden(), system)
@@ -64,6 +87,7 @@ impl TitleBar {
     /// `TEXTURECRAFT_TITLEBAR` (`overridden`) wins, then the System title bar setting. Otherwise
     /// Windows draws its own caption, macOS integrates the traffic lights and the other systems
     /// take craft-window's `frame`.
+    #[cfg(not(target_env = "ohos"))]
     fn from_choice(frame: &Frame, overridden: Option<bool>, system: bool) -> TitleBar {
         if overridden.is_none() && system {
             return TitleBar::System;
@@ -79,6 +103,7 @@ impl TitleBar {
 
     /// `builder` with this frame: decorations off for the app's own, and on macOS the content
     /// under a transparent title bar without its title.
+    #[cfg(not(target_env = "ohos"))]
     pub fn viewport(&self, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
         let frame = match self {
             TitleBar::App(layout) => Frame::App(layout.clone()),
@@ -93,6 +118,7 @@ impl TitleBar {
         match self {
             TitleBar::System => "system",
             TitleBar::Integrated => "integrated",
+            #[cfg(not(target_env = "ohos"))]
             TitleBar::App(_) => "app",
         }
     }
@@ -106,6 +132,7 @@ pub fn height(ui: &Ui) -> f32 {
 
 /// The strip: menus between the app icon and the mode label, the window buttons at the ends the
 /// layout names, and as the title bar its empty space moving the window.
+#[cfg(not(target_env = "ohos"))]
 pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tk = Tokens::get(ui.ctx());
     let bar = app.title_bar.clone();
@@ -123,7 +150,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         let inset = if bar == TitleBar::Integrated { TRAFFIC_LIGHTS } else { ends(left.len()) + PAD };
         let content = Rect::from_min_max(pos2(rect.left() + inset, rect.top()), pos2(rect.right() - ends(right.len()) - PAD, rect.bottom()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::left_to_right(Align::Center)), |ui| {
-            paint_icon(ui);
+            paint_icon(ui, app.services.branding);
             crate::menus::menu_bar(app, ui);
         });
         caption_buttons(ui, left, rect.left(), rect);
@@ -135,10 +162,14 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 }
 
 /// The app icon at the cursor, [`ICON`] points square, centred on the row and on whole pixels.
-fn paint_icon(ui: &mut Ui) {
+fn paint_icon(ui: &mut Ui, branding: Option<crate::Branding>) {
     let ppp = ui.ctx().pixels_per_point();
-    let Some(&(px, png)) = ICONS.iter().find(|(px, _)| *px >= ICON * ppp - 0.5).or(ICONS.last()) else { return };
-    let id = Id::unique(("app_icon", px as u32));
+    let (id, png) = if let Some(branding) = branding {
+        (branding.icon_key(), branding.icon_png)
+    } else {
+        let Some(&(px, png)) = ICONS.iter().find(|(px, _)| *px >= ICON * ppp - 0.5).or(ICONS.last()) else { return };
+        (Id::unique(("app_icon", px as u32)), png)
+    };
     let texture = match ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
         Some(t) => t,
         None => {
@@ -162,17 +193,20 @@ fn paint_icon(ui: &mut Ui) {
     ui.add_space(ICON + PAD);
 }
 
+#[cfg(not(target_env = "ohos"))]
 fn maximized(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
 }
 
 /// Caption button ids (stable, so tests and agents can find them).
+#[cfg(not(target_env = "ohos"))]
 fn caption_id(b: Button) -> Id {
     Id::unique(("titlebar_caption", b as u8))
 }
 
 /// `buttons` from `x` rightwards, the strip's full height, flush with its top so a maximized
 /// window's corner hits the outermost one.
+#[cfg(not(target_env = "ohos"))]
 fn caption_buttons(ui: &mut Ui, buttons: &[Button], x: f32, bar: Rect) {
     let tk = Tokens::get(ui.ctx());
     let max = maximized(ui.ctx());
@@ -218,6 +252,7 @@ fn caption_buttons(ui: &mut Ui, buttons: &[Button], x: f32, bar: Rect) {
 
 /// The 10-point line glyphs, one physical pixel wide per whole step of the screen's scale and on
 /// pixel centres, so they stay crisp at any scale.
+#[cfg(not(target_env = "ohos"))]
 fn paint_glyph(ui: &Ui, b: Button, maximized: bool, at: egui::Pos2, ink: Color32) {
     let ppp = ui.ctx().pixels_per_point();
     let px = ppp.round().max(1.0);
@@ -252,6 +287,7 @@ fn paint_glyph(ui: &Ui, b: Button, maximized: bool, at: egui::Pos2, ink: Color32
 
 /// The edge and corner zones of a window with content rect `w`: (zone, direction, cursor). Corners
 /// come last so they win where they overlap the edges.
+#[cfg(not(target_env = "ohos"))]
 fn zones(w: Rect) -> [(Rect, ResizeDirection, CursorIcon); 8] {
     use ResizeDirection::*;
     let (e, c) = (EDGE, CORNER);
@@ -269,6 +305,7 @@ fn zones(w: Rect) -> [(Rect, ResizeDirection, CursorIcon); 8] {
 
 /// Invisible zones along the window's edges, above everything else; a press in one starts the
 /// system's resize in that direction. None while the window is maximized or full screen.
+#[cfg(not(target_env = "ohos"))]
 fn resize_zones(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     if maximized(&ctx) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
@@ -303,7 +340,20 @@ pub fn sync_native(bar: &TitleBar, ui: &Ui, frame: &eframe::Frame, movable: &mut
     craft_window::title_bar::sync_movable(ui.ctx(), movable);
 }
 
-#[cfg(test)]
+/// OpenHarmony's host owns window decorations; keep only the editor's menu strip.
+#[cfg(target_env = "ohos")]
+pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let tk = Tokens::get(ui.ctx());
+    egui::Panel::top("menu_bar").exact_size(height(ui)).show_separator_line(false).frame(egui::Frame::NONE.fill(tk.chrome)).show(ui, |ui| {
+        ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+            ui.add_space(PAD);
+            paint_icon(ui, app.services.branding);
+            crate::menus::menu_bar(app, ui);
+        });
+    });
+}
+
+#[cfg(all(test, not(target_env = "ohos")))]
 mod tests {
     use super::*;
 

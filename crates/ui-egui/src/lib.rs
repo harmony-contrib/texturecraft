@@ -7,6 +7,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod branding;
+pub use branding::{Branding, Services};
+
 pub mod bake_mode;
 pub mod control;
 pub mod dock;
@@ -74,6 +77,7 @@ pub struct Toast {
 }
 
 pub struct TextureCraftApp {
+    pub services: Services,
     pub session: Session,
     pub ui: UiState,
     pub gpu: Option<gpu::GpuLink>,
@@ -111,6 +115,8 @@ pub struct TextureCraftApp {
     /// Who draws the window's title bar (decided at startup, before the window opens).
     pub title_bar: titlebar::TitleBar,
     last_time: f64,
+    /// Last distribution name sent to the host window.
+    displayed_name: &'static str,
     /// When the next autosave is due (seconds of app time; desktop only).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     next_autosave: f64,
@@ -121,6 +127,11 @@ pub struct TextureCraftApp {
 }
 
 impl TextureCraftApp {
+    /// Name supplied by an embedding host, or the upstream product name.
+    pub fn display_name(&self) -> &'static str {
+        self.services.branding.map_or("TextureCraft", |branding| branding.name)
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, session: Session) -> TextureCraftApp {
         theme::install(&cc.egui_ctx);
         // Bakes cast their rays on a GPU device of their own (created on the first bake).
@@ -135,6 +146,7 @@ impl TextureCraftApp {
         });
         let next_autosave = ui.prefs.autosave_minutes as f64 * 60.0;
         let mut app = TextureCraftApp {
+            services: Services::default(),
             session,
             ui,
             gpu,
@@ -159,6 +171,7 @@ impl TextureCraftApp {
             banner: None,
             title_bar: titlebar::TitleBar::default(),
             last_time: 0.0,
+            displayed_name: "TextureCraft",
             next_autosave,
             styled: None,
             focused: true,
@@ -430,6 +443,10 @@ impl eframe::App for TextureCraftApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.displayed_name != self.display_name() {
+            self.displayed_name = self.display_name();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.displayed_name.into()));
+        }
         let t0 = now_ms();
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;

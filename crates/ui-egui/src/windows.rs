@@ -322,7 +322,7 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let tk = Tokens::get(ctx);
     let mut open = true;
     let mut action = None;
-    dialog("start", "TextureCraft", &mut open).min_width(380.0).show(ctx, |ui| {
+    dialog("start", app.display_name(), &mut open).min_width(380.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
             if ui.add(primary_button(ui, tr("New project..."))).clicked() {
                 action = Some(Start::Menu("ui.newProject"));
@@ -538,7 +538,7 @@ fn settings(app: &mut TextureCraftApp, ctx: &egui::Context) {
                 }
             });
             ui.end_row();
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
             {
                 ui.label(tr("Title bar"));
                 ui.checkbox(&mut p.system_title_bar, tr("System title bar (applies on restart)"))
@@ -585,6 +585,7 @@ fn settings(app: &mut TextureCraftApp, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     let default = crate::data_folder("").display().to_string();
                     ui.add(egui::TextEdit::singleline(&mut p.data_folder).hint_text(default).desired_width(260.0));
+                    #[cfg(not(target_env = "ohos"))]
                     if ui.button("...").clicked()
                         && let Some(d) = rfd::FileDialog::new().set_directory(crate::data_folder(&p.data_folder)).pick_folder()
                     {
@@ -647,11 +648,15 @@ fn export_mesh(app: &mut TextureCraftApp, ctx: &egui::Context) {
 fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let tk = Tokens::get(ctx);
     let mut open = app.ui.windows.about;
-    dialog("about", tr("About TextureCraft"), &mut open).show(ctx, |ui| {
+    dialog("about", &tr("About TextureCraft").replace("TextureCraft", app.display_name()), &mut open).show(ctx, |ui| {
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("TextureCraft").size(22.0).strong().color(tk.text_strong));
+            ui.label(RichText::new(app.display_name()).size(22.0).strong().color(tk.text_strong));
             ui.label(trf("Version {version}", &[("version", &texturecraft_engine::VERSION)]));
             ui.add_space(6.0);
+            if let Some(branding) = app.services.branding {
+                ui.label(branding.attribution);
+                return;
+            }
             ui.label(tr("3D texture painting: layers, masks, smart materials, mesh map baking and export."));
             ui.label(tr("Free and open source (MIT OR Apache-2.0), written in Rust."));
             ui.add_space(6.0);
@@ -677,15 +682,15 @@ pub(crate) fn log(app: &mut TextureCraftApp, ui: &mut Ui) {
 // Files (wired to texturecraft-formats once it lands)
 
 pub fn file_dialogs_available() -> bool {
-    cfg!(not(target_arch = "wasm32"))
+    cfg!(all(not(target_arch = "wasm32"), not(target_env = "ohos")))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 fn pick_mesh_file() -> Option<String> {
     rfd::FileDialog::new().add_filter(tr("3D meshes"), &texturecraft_engine::formats::mesh_import::MESH_EXTENSIONS).pick_file().map(|p| p.display().to_string())
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_env = "ohos"))]
 fn pick_mesh_file() -> Option<String> {
     None
 }
@@ -698,7 +703,7 @@ pub fn remember(app: &mut TextureCraftApp, path: &str) {
 }
 
 /// Window › Save / Load UI layout: panels, windows and view settings as a JSON file.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 pub fn layout_file(app: &mut TextureCraftApp, save: bool) {
     let dir = crate::user_dir("layouts");
     let dialog = rfd::FileDialog::new().add_filter(tr("UI layout"), &["json"]).set_directory(&dir);
@@ -726,13 +731,13 @@ pub fn layout_file(app: &mut TextureCraftApp, save: bool) {
 }
 
 /// The browser has no file paths; layouts persist with the rest of the UI state.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_env = "ohos"))]
 pub fn layout_file(app: &mut TextureCraftApp, _save: bool) {
     app.toast(tr("Saving UI layouts to files is available in the desktop app"), false);
 }
 
 /// File menu actions that need dialogs. Returns true when handled.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) -> bool {
     match id {
         "file.open" => {
@@ -913,6 +918,7 @@ fn export_settings_tab(app: &mut TextureCraftApp, ui: &mut Ui, presets: &[textur
             ui.label(tr("Output directory"));
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut app.ui.export.dir).desired_width(360.0));
+                #[cfg(not(target_env = "ohos"))]
                 if ui.button("...").clicked()
                     && let Some(d) = rfd::FileDialog::new().set_directory(&app.ui.export.dir).pick_folder()
                 {
@@ -1095,5 +1101,28 @@ pub fn export(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
     if !open {
         app.ui.windows.export = false;
+    }
+}
+
+/// OHOS file selection belongs to the embedding ability; path-based commands remain available.
+#[cfg(target_env = "ohos")]
+pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) -> bool {
+    match id {
+        "file.save" if app.session.path.is_some() => false,
+        "file.reimportMesh" if app.session.mesh_source.is_some() => false,
+        "file.open"
+        | "file.save"
+        | "file.saveAs"
+        | "file.saveCopy"
+        | "material.load"
+        | "file.importResources"
+        | "resource.import"
+        | "file.importMaterialX"
+        | "file.exportMesh"
+        | "file.reimportMesh" => {
+            app.toast("Use the host app to choose a file.", false);
+            true
+        }
+        _ => false,
     }
 }
