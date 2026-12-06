@@ -20,3 +20,8 @@ pub struct Services {
     /// `None` preserves TextureCraft's identity. Disable `upstream-branding` to omit its artwork.
     pub branding: Option<Branding>,
 }
+
+#[cfg(feature = "upstream-branding")]
+pub(crate) const UPSTREAM_ICON: Option<&[u8]> = Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.texturecraft.png"));
+#[cfg(not(feature = "upstream-branding"))]
+pub(crate) const UPSTREAM_ICON: Option<&[u8]> = None;

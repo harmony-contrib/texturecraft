@@ -76,7 +76,7 @@ pub enum DepKind {
 pub struct Dep {
     pub name: String,
     pub kind: DepKind,
-    /// `true` if the dependency is a workspace member (a path dependency).
+    /// Whether the dependency belongs to this workspace. Vendored paths can be external.
     pub workspace: bool,
 }
 
@@ -93,10 +93,12 @@ pub fn check(crates: &[Crate]) -> Vec<String> {
         if EXEMPT.contains(&c.name.as_str()) {
             continue;
         }
+
         let Some(from) = layer(&c.name) else {
             out.push(format!("{}: unknown workspace crate; register it in xtask/src/layers.rs TABLE", c.name));
             continue;
         };
+
         for d in c.deps.iter().filter(|d| d.name != c.name) {
             let kind = format!("{:?}", d.kind).to_lowercase();
             if d.workspace {
@@ -137,7 +139,7 @@ pub fn from_metadata(meta: &Value) -> Result<Vec<Crate>, String> {
                     Some("build") => DepKind::Build,
                     _ => DepKind::Normal,
                 };
-                let workspace = members.contains(&name.as_str()) || d["path"].is_string();
+                let workspace = members.contains(&name.as_str());
                 Dep { name, kind, workspace }
             })
             .collect();
@@ -205,7 +207,7 @@ mod tests {
             r#"{"packages":[
                 {"name":"texturecraft-compose","dependencies":[
                     {"name":"texturecraft-core","kind":null,"path":"/x/crates/core"},
-                    {"name":"rayon","kind":null},
+                    {"name":"rayon","kind":null,"path":"/x/vendor/rayon"},
                     {"name":"proptest","kind":"dev"}]},
                 {"name":"texturecraft-core","dependencies":[]}
             ]}"#,
