@@ -54,10 +54,11 @@ fn app_save_restores_both_customized_modes() {
     assert!(!restarted.state().ui.dock.is_open(Panel::MeshMapBakers));
 }
 
-/// The eframe OHOS fork saves on `suspended()` (egui `run.rs`, task 4.8); this asserts the app's
-/// save writes the startup preferences, so the restart after a suspend reads them back.
+/// The app's `save` writes the startup preferences into the settings JSON, so a restart reads them
+/// back. The eframe `save_on_suspend` seam that calls `save` on `suspended()` is covered in
+/// `eframe`'s `suspend_tests`; the real `Suspended` event and its storage write need the device.
 #[test]
-fn preferences_saved_on_suspend() {
+fn preferences_save_writes_them_for_restart() {
     let mut storage = MemoryStorage::default();
     let mut original = app(&storage, false);
     {

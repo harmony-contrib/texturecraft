@@ -764,10 +764,13 @@ mod tests {
         assert_eq!(handed_on(false, &keys), keys, "with nothing focused they are the app's");
     }
 
-    /// UT for window ▸ Views: a bake panel requested from another mode switches to Baking and is
-    /// shown there, while panels Baking does not own (History from Rendering) keep their restriction.
+    /// The mode/panel policy behind the Window ▸ Views bake entry: a bake panel requested from
+    /// another mode switches to Baking, while panels Baking does not own (History from Rendering)
+    /// keep their restriction. The real entry (`ui.view.bakeMaps` via `menus::invoke`) runs in
+    /// `tests/bake_view_menu.rs`, a separate process because a third in-process eframe harness
+    /// crashes this platform's headless teardown.
     #[test]
-    fn bake_panels_available_in_baking_mode() {
+    fn mode_for_panel_switches_to_baking_for_bake_panels() {
         use crate::state::Mode;
 
         for panel in [Panel::MeshMapSettings, Panel::CommonSettings, Panel::MeshMapBakers, Panel::BakingLog] {
