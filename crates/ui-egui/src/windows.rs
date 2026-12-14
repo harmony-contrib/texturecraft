@@ -453,6 +453,7 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
 /// so closing the window never leaves an empty or oddly framed view, and repaint at once.
 fn continue_from_start(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if app.session.project_open {
+        // The frame command reports failures through the app's toasts, so nothing to return.
         let _ = app.run("viewport.frame", json!({}));
     }
     ctx.request_repaint();
