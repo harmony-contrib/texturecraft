@@ -3775,10 +3775,9 @@ mod tests {
     use crate::headless::Headless;
 
     /// The scene target: GLES draws in LDR because its float MSAA target with a depth attachment
-    /// and an RGBA8 resolve is not renderable; the other backends keep the HDR scene. The old 1×1
-    /// probe never ran a pass, so it reported GLES as renderable.
+    /// and an RGBA8 resolve is not renderable; the other backends keep the HDR scene.
     #[test]
-    fn hdr_probe_rejects_gles_backend() {
+    fn gles_backend_uses_the_ldr_color_format() {
         assert_eq!(hdr_format_for_backend(wgpu::Backend::Gl), COLOR_FORMAT);
         for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Metal, wgpu::Backend::Dx12, wgpu::Backend::BrowserWebGpu] {
             assert_eq!(hdr_format_for_backend(backend), HDR_FORMAT, "{backend:?} keeps the HDR scene");
