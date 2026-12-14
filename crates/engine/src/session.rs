@@ -794,6 +794,14 @@ impl Session {
         Ok(session)
     }
 
+    /// Whether this is the untouched project opened as `initial_id`: the user has not opened,
+    /// edited or started painting on it, so a delayed background result may replace it.
+    ///
+    /// A live stroke leaves `modified` false until it commits, so it is excluded explicitly.
+    pub fn is_untouched_initial_project(&self, initial_id: u64) -> bool {
+        self.project_id == initial_id && !self.modified && self.path.is_none() && !self.stroke_active()
+    }
+
     /// Replace this session with `next` (another project), keeping the viewport size, the
     /// user's brush presets, export presets and project templates and the tool settings.
     pub fn switch_to(&mut self, mut next: Session) {
