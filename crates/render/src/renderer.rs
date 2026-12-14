@@ -439,7 +439,7 @@ impl Tex {
     }
 
     /// The environment map, uploaded from the CPU and sampled, never drawn into. As a render target
-    /// it would need float color buffers, which GLES and WebGL2 may lack (see [`hdr_renderable`]).
+    /// it would need float color buffers, which GLES and WebGL2 may lack (see [`hdr_format_for_backend`]).
     fn environment(device: &wgpu::Device, w: u32, h: u32) -> Tex {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
         Self::with_usage(device, "tc_env", w, h, wgpu::TextureFormat::Rgba16Float, ENV_LEVELS, usage)
@@ -908,18 +908,12 @@ fn depth_state(write: bool, compare: wgpu::CompareFunction) -> wgpu::DepthStenci
     }
 }
 
-/// Whether [`HDR_FORMAT`] works as an MSAA render target. Guaranteed on WebGPU and the native
-/// backends; WebGL2/GLES need float color buffer extensions, so probe there (wgpu-core reports the
-/// validation error synchronously, so the future is ready at once).
-fn hdr_renderable(device: &wgpu::Device) -> bool {
-    if device.adapter_info().backend != wgpu::Backend::Gl {
-        return true;
-    }
-
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let _probe = texture(device, "tc_probe", [1, 1], HDR_FORMAT, MSAA, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    let mut error = std::pin::pin!(scope.pop());
-    matches!(error.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())), std::task::Poll::Ready(None))
+/// The scene (pre tone mapping) target format for `backend`: GLES draws in [`COLOR_FORMAT`] (LDR),
+/// because a float MSAA target with a depth attachment and an RGBA8 resolve is not renderable
+/// there. WebGPU and the native backends keep [`HDR_FORMAT`]. The earlier probe only allocated a
+/// 1×1 texture without running a pass, so it could not catch the incomplete GLES framebuffer.
+fn hdr_format_for_backend(backend: wgpu::Backend) -> wgpu::TextureFormat {
+    if backend == wgpu::Backend::Gl { COLOR_FORMAT } else { HDR_FORMAT }
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -1131,8 +1125,8 @@ impl Renderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2],
         })];
 
-        // RGBA8 fallback clips bright highlights and dark gradients
-        let hdr_format = if hdr_renderable(device) { HDR_FORMAT } else { COLOR_FORMAT };
+        // RGBA8 fallback clips bright highlights and dark gradients; GLES cannot finish the float pass
+        let hdr_format = hdr_format_for_backend(device.adapter_info().backend);
         let hdr_target = |fragment_entry_point, blend| Some((fragment_entry_point, hdr_format, blend));
         let always = || Some(depth_state(false, wgpu::CompareFunction::Always));
         let mesh_pipeline = pipeline(
@@ -3779,6 +3773,17 @@ fn unsplittable_paint_is_out_of_memory<T>(result: Result<Result<T, String>, Stri
 mod tests {
     use super::*;
     use crate::headless::Headless;
+
+    /// The scene target: GLES draws in LDR because its float MSAA target with a depth attachment
+    /// and an RGBA8 resolve is not renderable; the other backends keep the HDR scene. The old 1×1
+    /// probe never ran a pass, so it reported GLES as renderable.
+    #[test]
+    fn hdr_probe_rejects_gles_backend() {
+        assert_eq!(hdr_format_for_backend(wgpu::Backend::Gl), COLOR_FORMAT);
+        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Metal, wgpu::Backend::Dx12, wgpu::Backend::BrowserWebGpu] {
+            assert_eq!(hdr_format_for_backend(backend), HDR_FORMAT, "{backend:?} keeps the HDR scene");
+        }
+    }
 
     #[test]
     fn neutral_texture_repeats_exact_texels_through_the_final_partial_band() {

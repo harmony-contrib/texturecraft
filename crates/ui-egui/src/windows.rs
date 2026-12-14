@@ -423,9 +423,12 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
         ui.add_space(8.0);
         ui.separator();
+        // One fixed-height row: a right-to-left layout that takes the dialog's remaining height
+        // would push the Continue button out of a short window's clip rect.
+        let row_height = ui.spacing().interact_size.y;
         ui.horizontal(|ui| {
             ui.checkbox(&mut app.ui.prefs.start_window, tr("Show at startup"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), row_height), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(tr("Continue with the sample project")).clicked() {
                     action = Some(Start::Close);
                 }
@@ -438,12 +441,21 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
             Start::Menu(id) => crate::menus::invoke(app, ctx, id),
             #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
             Start::Recent(path) => open_path(app, &path),
-            Start::Close => {}
+            Start::Close => continue_from_start(app, ctx),
         }
     }
     if !open {
         app.ui.windows.start = false;
     }
+}
+
+/// Continue from the start window: the sample project is open behind it, so frame the whole mesh
+/// so closing the window never leaves an empty or oddly framed view, and repaint at once.
+fn continue_from_start(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    if app.session.project_open {
+        let _ = app.run("viewport.frame", json!({}));
+    }
+    ctx.request_repaint();
 }
 
 fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
@@ -880,6 +892,11 @@ mod tests {
 
     fn harness() -> Harness<'static, TextureCraftApp> {
         let session = texturecraft_engine::sample_session(256, 64).unwrap();
+        harness_with(session)
+    }
+
+    /// A harness over `session`; the startup window is off unless a test opens it.
+    fn harness_with(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
         let mut h = Harness::builder()
             .with_size(vec2(1600.0, 960.0))
             .with_context_setup(crate::framework::install_headless)
@@ -889,6 +906,47 @@ mod tests {
         h.state_mut().ui.prefs.language = "en".into();
         h.run_steps(2);
         h
+    }
+
+    /// Cancelling the New project form with no project behind it brings the start window back.
+    #[test]
+    fn cancel_new_project_restores_start_window() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        let mut empty = harness_with(texturecraft_engine::Session::closed().unwrap());
+        empty.state_mut().ui.windows.start = false;
+        empty.state_mut().ui.windows.new_project = true;
+        crate::new_project_advanced::close(empty.state_mut());
+        empty.run_steps(2);
+        assert!(empty.state().ui.windows.start, "no project: the start window comes back");
+    }
+
+    /// Cancelling the New project form with a project open keeps the start window closed.
+    #[test]
+    fn cancel_new_project_with_a_project_keeps_the_start_window_closed() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        let mut open = harness_with(texturecraft_engine::sample_session(256, 64).unwrap());
+        open.state_mut().ui.windows.start = false;
+        open.state_mut().ui.windows.new_project = true;
+        crate::new_project_advanced::close(open.state_mut());
+        open.run_steps(2);
+        assert!(!open.state().ui.windows.start, "an open project keeps the start window closed");
+    }
+
+    /// Continue frames the project behind the start window, as closing an untouched sample would not.
+    #[test]
+    fn continue_frames_the_project() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+
+        let framed = h.state().session.camera.distance;
+        h.state_mut().session.camera.distance = framed * 4.0;
+        let ctx = h.ctx.clone();
+        super::continue_from_start(h.state_mut(), &ctx);
+
+        let after = h.state().session.camera.distance;
+        assert!((after - framed).abs() < 1e-3, "Continue frames the mesh again: {framed} -> {after}");
     }
 
     #[test]
