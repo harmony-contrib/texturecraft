@@ -59,7 +59,8 @@ pub(crate) fn input(app: &mut TextureCraftApp, ui: &Ui, response: &Response, rec
     {
         let local = Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
         if let Some(hit) = app.session.pick(local, app.session.viewport) {
-            let offset = offsets_through(&app.session.tool.brush.symmetry, app.session.mesh.bounds(), hit.pos);
+            let bounds = app.session.active_bounds().unwrap_or_else(|| app.session.mesh.bounds());
+            let offset = offsets_through(&app.session.tool.brush.symmetry, bounds, hit.pos);
             app.run("tool.brush", serde_json::json!({"symmetryOffset": offset}));
             app.picking_symmetry_plane = false;
         }

@@ -56,7 +56,7 @@ impl SymmetryManipulator {
 
         let project = |point: Vec3| crate::viewport::project(app, rect, point);
         let (lo, hi) = app.session.mesh.bounds();
-        let origin = symmetry.origin((lo + hi) * 0.5);
+        let origin = symmetry.origin(app.session.symmetry_center());
         let center = project(origin)?;
         let step = ((hi - lo).length() * PROBE_FRACTION).max(MIN_PROBE);
         let screen_per_unit = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| project(origin + axis * step).map_or(Vec2::ZERO, |point| (point - center) / step));

@@ -394,6 +394,7 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
     }
     let mut open = true;
     let mut action = None;
+    let mut show_at_startup_changed = false;
     dialog(ctx, "start", app.display_name(), &mut open).min_width(380.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
             if ui.add(primary_button(ui, tr("New project..."))).clicked() {
@@ -427,7 +428,7 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
         // would push the Continue button out of a short window's clip rect.
         let row_height = ui.spacing().interact_size.y;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut app.ui.prefs.start_window, tr("Show at startup"));
+            show_at_startup_changed = ui.checkbox(&mut app.ui.prefs.start_window, tr("Show at startup")).changed();
             ui.allocate_ui_with_layout(vec2(ui.available_width(), row_height), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(tr("Continue with the sample project")).clicked() {
                     action = Some(Start::Close);
@@ -435,6 +436,10 @@ fn start(app: &mut TextureCraftApp, ctx: &egui::Context) {
             });
         });
     });
+    // Saved at once: the app may be force-stopped before its next timed save
+    if show_at_startup_changed {
+        app.persist_ui_state();
+    }
     if let Some(a) = action {
         app.ui.windows.start = false;
         match a {
