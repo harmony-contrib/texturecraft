@@ -452,6 +452,7 @@ fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let name = app.display_name();
     // A Nightly window names its channel in the title too; the stable title keeps its translations.
     let title = if name == "TextureCraft" { tr("About TextureCraft").to_owned() } else { trf("About {app}", &[("app", &name)]) };
+    let mut open_link: Option<&'static str> = None;
     dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(name).size(22.0).strong().color(tk.text_strong));
@@ -464,12 +465,19 @@ fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
             ui.label(tr("3D texture painting: layers, masks, smart materials, mesh map baking and export."));
             ui.label(tr("Free and open source (MIT OR Apache-2.0), written in Rust."));
             ui.add_space(6.0);
-            ui.hyperlink_to(tr("Join the ArtCraft community on Discord"), "https://discord.gg/artcraft");
-            ui.hyperlink_to("getartcraft.com/apps/texturecraft", "https://getartcraft.com/apps/texturecraft");
+            if ui.link(tr("Join the ArtCraft community on Discord")).clicked() {
+                open_link = Some("https://discord.gg/artcraft");
+            }
+            if ui.link("getartcraft.com/apps/texturecraft").clicked() {
+                open_link = Some("https://getartcraft.com/apps/texturecraft");
+            }
             ui.add_space(6.0);
             ui.label(RichText::new(tr("Made by the ArtCraft team and community.")).color(tk.text_dim));
         });
     });
+    if let Some(url) = open_link {
+        app.open_url(ctx, url);
+    }
     app.ui.windows.about = open;
 }
 

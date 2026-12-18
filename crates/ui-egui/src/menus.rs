@@ -288,13 +288,13 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.about" => app.ui.windows.about = true,
         #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
         "ui.help.checkForUpdates" => crate::updates_ui::request_check(app, ctx),
-        "ui.help.discord" => ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/artcraft")),
-        "ui.help.website" => ctx.open_url(egui::OpenUrl::new_tab("https://getartcraft.com/apps/texturecraft")),
-        "ui.help.docs" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft#readme")),
-        "ui.help.releaseNotes" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/releases")),
+        "ui.help.discord" => app.open_url(ctx, "https://discord.gg/artcraft"),
+        "ui.help.website" => app.open_url(ctx, "https://getartcraft.com/apps/texturecraft"),
+        "ui.help.docs" => app.open_url(ctx, "https://github.com/storytold/texturecraft#readme"),
+        "ui.help.releaseNotes" => app.open_url(ctx, "https://github.com/storytold/texturecraft/releases"),
         "ui.help.showLog" => crate::windows::show_log(app, ctx),
         "ui.help.exportLog" => crate::windows::export_log(app),
-        "ui.help.bug" => ctx.open_url(egui::OpenUrl::new_tab("https://github.com/storytold/texturecraft/issues")),
+        "ui.help.bug" => app.open_url(ctx, "https://github.com/storytold/texturecraft/issues"),
         _ => {
             if crate::windows::file_action(app, ctx, id) {
                 return;

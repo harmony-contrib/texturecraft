@@ -19,7 +19,7 @@ use crate::project_form::{
 use crate::state::{Mode, NewProject};
 use crate::theme::{Tokens, caption};
 use crate::widgets::primary_button;
-use crate::windows::{dialog, file_dialogs_available};
+use crate::windows::dialog;
 
 /// Each normal map format with its command id and label
 const NORMAL_FORMATS: [(NormalFormat, &str, &str); 2] = [(NormalFormat::OpenGl, "openGl", "OpenGL"), (NormalFormat::DirectX, "directX", "DirectX")];
@@ -281,8 +281,9 @@ fn advanced_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         );
 
         ui.add_space(4.0);
+        let dialogs_available = app.file_dialogs_available();
         collapsible(ui, "np_import_baked_maps", tr("Import baked maps"), true, None, |ui| {
-            if baked_maps(&mut app.ui.new_project, ui) {
+            if baked_maps(&mut app.ui.new_project, dialogs_available, ui) {
                 ask_baked_map_files(app);
             }
         });
@@ -306,7 +307,7 @@ fn normal_format_combo(app: &mut TextureCraftApp, ui: &mut Ui) {
 }
 
 /// The baked map hint, buttons, file list and naming scheme; true when Add was clicked.
-fn baked_maps(new_project: &mut NewProject, ui: &mut Ui) -> bool {
+fn baked_maps(new_project: &mut NewProject, dialogs_available: bool, ui: &mut Ui) -> bool {
     let tokens = Tokens::get(ui.ctx());
     let mut add = false;
     ui.horizontal(|ui| {
@@ -317,7 +318,7 @@ fn baked_maps(new_project: &mut NewProject, ui: &mut Ui) -> bool {
             ui.set_min_width(hint_width);
             ui.add(egui::Label::new(tr("Import mesh normal maps and baked maps for all materials.")).wrap());
         });
-        let add_button = ui.add_enabled(file_dialogs_available(), egui::Button::new(tr("Add")).min_size(vec2(FILE_BUTTON_WIDTH_POINTS, 0.0)));
+        let add_button = ui.add_enabled(dialogs_available, egui::Button::new(tr("Add")).min_size(vec2(FILE_BUTTON_WIDTH_POINTS, 0.0)));
         add = unavailable(add_button).clicked();
         if ui.add_enabled(!new_project.baked_maps.is_empty(), egui::Button::new(tr("Clear")).min_size(vec2(FILE_BUTTON_WIDTH_POINTS, 0.0))).clicked() {
             new_project.baked_maps.clear();

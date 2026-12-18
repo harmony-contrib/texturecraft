@@ -246,7 +246,7 @@ use texturecraft_engine::Session;
 use texturecraft_engine::bake::Progress;
 
 mod branding;
-pub use branding::{Branding, Services};
+pub use branding::{Branding, FileDialogAnswer, FileDialogFilter, FileDialogFn, FileDialogKind, FileDialogRequest, OpenUrlFn, Services};
 
 pub use bake_job::BakeJob;
 pub use control::ControlRequest;
@@ -503,6 +503,22 @@ impl TextureCraftApp {
         self.services.branding.map_or_else(os_window::name, |branding| branding.name)
     }
 
+    /// Whether file dialogs are available in this build and host configuration.
+    pub(crate) fn file_dialogs_available(&self) -> bool {
+        crate::windows::file_dialogs_available() || self.services.file_dialog.is_some()
+    }
+
+    /// Opens an external URL through `Services::open_url` when supplied, otherwise via egui.
+    pub(crate) fn open_url(&mut self, ctx: &egui::Context, url: &str) {
+        if let Some(open) = self.services.open_url.as_ref() {
+            if let Err(error) = open(url) {
+                self.toast(error, true);
+            }
+        } else {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+
     /// The app around `session`, with the saved UI state (or defaults in the OS language) and the GPU viewport.
     pub fn new(cc: &eframe::CreationContext<'_>, mut session: Session) -> TextureCraftApp {
         #[cfg(all(unix, not(target_os = "macos"), not(target_env = "ohos")))]
@@ -639,7 +655,7 @@ impl TextureCraftApp {
             #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
             file_dialogs: file_dialogs::FileDialogs::new(cc.egui_ctx.clone()),
             #[cfg(target_env = "ohos")]
-            file_dialogs: file_dialogs::FileDialogs,
+            file_dialogs: file_dialogs::FileDialogs::default(),
             prompt_project_id: project_id,
             #[cfg(not(target_arch = "wasm32"))]
             save_job: None,
@@ -1483,7 +1499,7 @@ impl eframe::App for TextureCraftApp {
         }
         control::poll(self, ctx);
         shelf_updates::tick(self, ctx);
-        #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
+        #[cfg(not(target_arch = "wasm32"))]
         self.run_file_dialog_answers();
         web_files::poll(self);
         let dropped = ctx.input(|input| input.raw.dropped_files.clone());
