@@ -123,6 +123,64 @@ fn inflate(_deflated: &[u8]) -> Vec<u8> {
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_FONT_BYTES: u64 = 128 << 20;
 
+#[cfg(any(target_env = "ohos", test))]
+const OHOS_MAX_FONT_BYTES: u64 = 40 << 20;
+
+#[cfg(any(target_env = "ohos", test))]
+const OHOS_MAX_CJK_FONTS: usize = 2;
+
+/// Priority HarmonyOS system CJK font names matching `zaoyu_ohos_common::fonts` so a subsequent
+/// host `ctx.add_font` call is a no-op.
+#[cfg(target_env = "ohos")]
+pub(crate) const OHOS_CJK_FONTS: &[(&str, &str)] = &[
+    ("ohos-harmonyos-sans-sc", "/system/fonts/HarmonyOS_Sans_SC.ttf"),
+    ("ohos-harmonyos-sans-tc", "/system/fonts/HarmonyOS_Sans_TC.ttf"),
+    ("ohos-noto-sans-cjk", "/system/fonts/NotoSansCJK-Regular.ttc"),
+    ("ohos-harmonyos-sans", "/system/fonts/HarmonyOS_Sans.ttf"),
+];
+
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn load_ohos_cjk_fonts_from(candidates: &[(&'static str, &str)]) -> Vec<(&'static str, Arc<FontData>)> {
+    let mut loaded = Vec::new();
+    for &(name, path) in candidates {
+        let Ok(meta) = std::fs::metadata(path) else { continue };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > OHOS_MAX_FONT_BYTES {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(path)
+            && !bytes.is_empty()
+            && bytes.len() as u64 <= OHOS_MAX_FONT_BYTES
+        {
+            loaded.push((name, Arc::new(aligned(FontData::from_owned(bytes)))));
+            // Stop after the first pair (e.g. SC + TC) to avoid duplicating large CJK atlases.
+            if loaded.len() >= OHOS_MAX_CJK_FONTS {
+                break;
+            }
+        }
+    }
+    loaded
+}
+
+#[cfg(target_env = "ohos")]
+pub(crate) fn ohos_cjk_fonts() -> &'static [(&'static str, Arc<FontData>)] {
+    static FONTS: std::sync::OnceLock<Vec<(&'static str, Arc<FontData>)>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| load_ohos_cjk_fonts_from(OHOS_CJK_FONTS))
+}
+
+/// Append HarmonyOS CJK fallback fonts to every UI family without duplicating entries.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn add_ohos_cjk_fonts(fonts: &mut egui::FontDefinitions, ohos: &[(&'static str, Arc<FontData>)]) {
+    for (name, data) in ohos {
+        fonts.font_data.insert((*name).into(), Arc::clone(data));
+        for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
+            let stack = fonts.families.entry(family).or_default();
+            if !stack.iter().any(|existing| existing == name) {
+                stack.push((*name).into());
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Script {
     Japanese,
@@ -163,8 +221,13 @@ impl Script {
         #[cfg(target_env = "ohos")]
         if self != Script::Arabic {
             v.extend(
-                ["/system/fonts/HarmonyOS_Sans_SC.ttf", "/system/fonts/HarmonyOS_Sans_TC.ttf", "/system/fonts/HarmonyOS_Sans.ttf"]
-                    .map(|path| (PathBuf::from(path), 0)),
+                [
+                    "/system/fonts/HarmonyOS_Sans_SC.ttf",
+                    "/system/fonts/HarmonyOS_Sans_TC.ttf",
+                    "/system/fonts/NotoSansCJK-Regular.ttc",
+                    "/system/fonts/HarmonyOS_Sans.ttf",
+                ]
+                .map(|path| (PathBuf::from(path), 0)),
             );
         }
 
@@ -236,16 +299,33 @@ pub struct UiFonts {
 
 impl UiFonts {
     /// Install the fonts `language` needs, or every script's when `all` (the language picker is
-    /// showing). Fonts stay once loaded; the language's script moves to the front.
+    /// showing). Fonts stay once loaded; the language's script moves to the front. On HarmonyOS,
+    /// CJK scripts are already installed in `theme::font_definitions` before Frame 1 so switching
+    /// to Chinese/Japanese/Korean does not trigger a second `ctx.set_fonts` swap.
     pub fn update(&mut self, ctx: &egui::Context, language: &str, all: bool) {
-        let first = Script::of_language(language);
-        if first.is_none_or(|f| self.installed.first() == Some(&f)) && (!all || self.installed.len() == Script::ALL.len()) {
+        #[cfg(target_env = "ohos")]
+        let ohos_cjk_ready = !ohos_cjk_fonts().is_empty();
+        #[cfg(not(target_env = "ohos"))]
+        let ohos_cjk_ready = false;
+        self.update_with(ctx, language, all, ohos_cjk_ready);
+    }
+
+    fn covered_by_ohos_base(script: Script, ohos_cjk_ready: bool) -> bool {
+        ohos_cjk_ready && script != Script::Arabic
+    }
+
+    fn update_with(&mut self, ctx: &egui::Context, language: &str, all: bool, ohos_cjk_ready: bool) {
+        let first = Script::of_language(language).filter(|s| !Self::covered_by_ohos_base(*s, ohos_cjk_ready));
+        let want_script = |s: Script| !Self::covered_by_ohos_base(s, ohos_cjk_ready);
+        if first.is_none_or(|f| self.installed.first() == Some(&f))
+            && (!all || Script::ALL.iter().copied().filter(|s| want_script(*s)).all(|s| self.installed.contains(&s)))
+        {
             return;
         }
 
         let mut want: Vec<Script> = first.into_iter().collect();
         for s in Script::ALL {
-            if (all || self.installed.contains(&s)) && !want.contains(&s) {
+            if want_script(s) && (all || self.installed.contains(&s)) && !want.contains(&s) {
                 want.push(s);
             }
         }
@@ -253,21 +333,33 @@ impl UiFonts {
             return;
         }
 
+        let mut any_new_data = false;
         let mut defs = crate::theme::font_definitions();
         for s in &want {
+            let had = self.loaded.iter().any(|(loaded, d)| *loaded == *s && d.is_some());
             let Some(data) = self.data(*s) else { continue };
+            if !had {
+                any_new_data = true;
+            }
             let name = format!("script-{}", s.iso());
             defs.font_data.insert(name.clone(), data);
             for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
                 defs.families.entry(family).or_default().push(name.clone());
             }
         }
-        crate::theme::load_fonts(ctx, defs);
+        let reordered = first.is_some_and(|f| self.installed.first() != Some(&f)) && self.loaded.iter().any(|(s, d)| Some(*s) == first && d.is_some());
+        if any_new_data || reordered {
+            crate::theme::load_fonts(ctx, defs);
+        }
         self.installed = want;
     }
 
     /// Whether some installed font draws `script` (the picker falls back to English names).
     pub fn covers(&self, script: Script) -> bool {
+        #[cfg(target_env = "ohos")]
+        if Self::covered_by_ohos_base(script, !ohos_cjk_fonts().is_empty()) {
+            return true;
+        }
         self.installed.contains(&script) && self.loaded.iter().any(|(s, d)| *s == script && d.is_some())
     }
 
@@ -311,7 +403,7 @@ fn load(script: Script) -> Option<FontData> {
 /// `data` shifted so its baseline meets the UI font's. egui centers a fallback face's line box
 /// in the primary font's, so faces with taller boxes (most CJK fonts) would sit high.
 fn aligned(mut data: FontData) -> FontData {
-    let defs = crate::theme::font_definitions();
+    let defs = crate::theme::base_font_definitions();
     let primary = defs.families.get(&FontFamily::Proportional).and_then(|f| f.first()).and_then(|n| defs.font_data.get(n));
     if let (Some((pa, pd, pg)), Some((ca, cd, cg))) =
         (primary.and_then(|p| line_metrics(p.font.as_ref().as_ref(), p.index)), line_metrics(data.font.as_ref().as_ref(), data.index))
@@ -405,5 +497,50 @@ mod tests {
         f.update(&ctx, "ja", false);
         assert_eq!(f.installed.len(), Script::ALL.len());
         assert_eq!(f.loaded.len(), Script::ALL.len());
+    }
+
+    #[test]
+    fn ohos_cjk_fallback_populates_definitions_idempotently_and_skips_frame1_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = egui::FontDefinitions::default().font_data["Ubuntu-Light"].font.as_ref().as_ref().to_vec();
+        let sc = dir.path().join("HarmonyOS_Sans_SC.ttf");
+        let missing = dir.path().join("HarmonyOS_Sans_TC.ttf");
+        let noto = dir.path().join("NotoSansCJK-Regular.ttc");
+        let extra = dir.path().join("HarmonyOS_Sans.ttf");
+        std::fs::write(&sc, &sample).unwrap();
+        std::fs::write(&noto, &sample).unwrap();
+        std::fs::write(&extra, &sample).unwrap();
+        let candidates = [
+            ("ohos-harmonyos-sans-sc", sc.to_str().unwrap()),
+            ("ohos-harmonyos-sans-tc", missing.to_str().unwrap()),
+            ("ohos-noto-sans-cjk", noto.to_str().unwrap()),
+            ("ohos-harmonyos-sans", extra.to_str().unwrap()),
+        ];
+        let ohos = load_ohos_cjk_fonts_from(&candidates);
+        assert_eq!(ohos.len(), 2);
+        assert_eq!(ohos[0].0, "ohos-harmonyos-sans-sc");
+        assert_eq!(ohos[1].0, "ohos-noto-sans-cjk");
+
+        let mut defs = crate::theme::base_font_definitions();
+        add_ohos_cjk_fonts(&mut defs, &ohos);
+        add_ohos_cjk_fonts(&mut defs, &ohos);
+        for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(crate::theme::SEMIBOLD.into())] {
+            let stack = &defs.families[&family];
+            assert_eq!(stack.iter().filter(|n| *n == "ohos-harmonyos-sans-sc").count(), 1, "{family:?}: {stack:?}");
+            assert_eq!(stack.iter().filter(|n| *n == "ohos-noto-sans-cjk").count(), 1, "{family:?}: {stack:?}");
+        }
+
+        // With OHOS CJK already installed in base definitions, zh-Hans / ja / ko do not rebuild
+        // fonts on Frame 1 or install duplicate script-* entries.
+        let ctx = egui::Context::default();
+        let mut f = UiFonts::default();
+        for lang in ["zh-Hans", "ja", "ko", "en"] {
+            f.update_with(&ctx, lang, false, true);
+            assert!(f.installed.is_empty(), "{lang}");
+            assert!(f.loaded.is_empty(), "{lang}");
+        }
+        // Opening Settings only considers scripts outside the OHOS CJK base (Arabic).
+        f.update_with(&ctx, "zh-Hans", true, true);
+        assert_eq!(f.installed, [Script::Arabic]);
     }
 }

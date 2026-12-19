@@ -296,10 +296,9 @@ pub(crate) const SEMIBOLD: &str = "ui-semibold";
 /// Colour of the hard, unblurred shadow under the panel's own popups (pickers, menus, tips)
 pub(crate) const HARD_SHADOW: Color32 = Color32::from_rgb(12, 14, 18);
 
-/// The app's fonts: Inter (regular and semibold) when built with craft-fonts, egui's defaults
-/// otherwise, egui's monospace face for values, and the Phosphor icon font (`fonts::UiFonts`
-/// adds CJK).
-pub fn font_definitions() -> egui::FontDefinitions {
+/// The app's fonts without HarmonyOS system CJK fallbacks (also used to align fallback metrics
+/// without recursing into [`font_definitions`]).
+pub(crate) fn base_font_definitions() -> egui::FontDefinitions {
     use std::sync::Arc;
     let mut fonts = crate::fonts::egui_default_definitions();
     let face = |style: &str| crate::fonts::CRAFT_FONTS.iter().find(|f| f.family == "Inter" && f.style == style && !f.is_empty());
@@ -321,6 +320,17 @@ pub fn font_definitions() -> egui::FontDefinitions {
         *first = w.to_string();
     }
     fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), list);
+    fonts
+}
+
+/// The app's fonts: Inter (regular and semibold) when built with craft-fonts, egui's defaults
+/// otherwise, egui's monospace face for values, and the Phosphor icon font. On HarmonyOS, system
+/// CJK fallback fonts are included immediately so Frame 1 renders CJK without a post-load swap.
+pub fn font_definitions() -> egui::FontDefinitions {
+    #[cfg_attr(not(target_env = "ohos"), allow(unused_mut))]
+    let mut fonts = base_font_definitions();
+    #[cfg(target_env = "ohos")]
+    crate::fonts::add_ohos_cjk_fonts(&mut fonts, crate::fonts::ohos_cjk_fonts());
     fonts
 }
 
