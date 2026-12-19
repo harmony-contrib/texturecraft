@@ -26,10 +26,17 @@ pub struct Headless {
 pub fn adapter() -> Result<wgpu::Adapter, String> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
     descriptor.memory_budget_thresholds = crate::gpu_memory::instance_thresholds();
+    #[cfg(target_env = "ohos")]
+    constrain_ohos_instance(&mut descriptor);
+    let backends = descriptor.backends;
     let instance = wgpu::Instance::new(descriptor);
     let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
     if let Ok(name) = std::env::var("WGPU_ADAPTER_NAME") {
-        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        #[cfg(target_env = "ohos")]
+        let enumerate_backends = backends;
+        #[cfg(not(target_env = "ohos"))]
+        let enumerate_backends = wgpu::Backends::all();
+        let adapters = pollster::block_on(instance.enumerate_adapters(enumerate_backends));
         let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(wgpu::Adapter::get_info).collect();
         if let Some(a) = pick_adapter(&infos, &name, power).and_then(|i| adapters.into_iter().nth(i)) {
             return Ok(a);
@@ -39,6 +46,20 @@ pub fn adapter() -> Result<wgpu::Adapter, String> {
     }
     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: power, ..Default::default() }))
         .map_err(|e| format!("no GPU adapter: {e}"))
+}
+
+/// OpenHarmony's Maleoon GLES driver: GL only, no GL debug functions (stack corruption in
+/// `glPopDebugGroup`), no indirect-call validation. An explicit `WGPU_BACKEND` / `WGPU_GL_DEBUG_FNS` wins.
+#[cfg(target_env = "ohos")]
+fn constrain_ohos_instance(descriptor: &mut wgpu::InstanceDescriptor) {
+    descriptor.flags = descriptor.flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        descriptor.backends = wgpu::Backends::GL;
+    }
+
+    if std::env::var_os("WGPU_GL_DEBUG_FNS").is_none() {
+        descriptor.backend_options.gl.debug_fns = wgpu::GlDebugFns::Disabled;
+    }
 }
 
 /// Which of `infos` `WGPU_ADAPTER_NAME=name` picks. Several adapters may match (the same GPU on two

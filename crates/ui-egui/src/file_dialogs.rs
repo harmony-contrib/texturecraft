@@ -77,27 +77,37 @@ impl FileDialogs {
             return Ok(());
         }
 
-        let opener = if cfg!(target_os = "windows") {
-            "explorer"
-        } else if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let directory = dir.to_path_buf();
-        let (started, result) = std::sync::mpsc::sync_channel(1);
+        // OpenHarmony has no `xdg-open`, and waiting on the spawn result would block the UI thread.
+        #[cfg(target_env = "ohos")]
+        {
+            log::warn!("show_folder: opening a file manager is not supported on OpenHarmony ({})", dir.display());
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "opening a file manager is not supported on OpenHarmony"))
+        }
 
-        // Start the reaper first so a thread creation failure leaves no child behind
-        std::thread::Builder::new().spawn(move || match std::process::Command::new(opener).arg(directory).spawn() {
-            Ok(mut child) => {
-                let _ = started.send(Ok(()));
-                let _ = child.wait();
-            }
-            Err(error) => {
-                let _ = started.send(Err(error));
-            }
-        })?;
-        result.recv().map_err(std::io::Error::other)?
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let opener = if cfg!(target_os = "windows") {
+                "explorer"
+            } else if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            let directory = dir.to_path_buf();
+            let (started, result) = std::sync::mpsc::sync_channel(1);
+
+            // Start the reaper first so a thread creation failure leaves no child behind
+            std::thread::Builder::new().spawn(move || match std::process::Command::new(opener).arg(directory).spawn() {
+                Ok(mut child) => {
+                    let _ = started.send(Ok(()));
+                    let _ = child.wait();
+                }
+                Err(error) => {
+                    let _ = started.send(Err(error));
+                }
+            })?;
+            result.recv().map_err(std::io::Error::other)?
+        }
     }
 
     /// The folders an app without a window was asked to show.
