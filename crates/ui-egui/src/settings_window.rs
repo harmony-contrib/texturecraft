@@ -240,6 +240,9 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
     if libraries_changed {
         app.library = None;
     }
+
+    // Saved at once: the app may be force-stopped before its next timed save
+    app.persist_ui_state();
 }
 
 /// The folder dialog of the data folder or of the Libraries page's Path, answered into the working copy.

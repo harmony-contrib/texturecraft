@@ -1353,7 +1353,7 @@ impl Session {
             // A visible source inside the lasso can paint each symmetry copy
             let (bounds_min, bounds_max) = mesh.bounds();
             let symmetry = brush.symmetry;
-            let symmetry_origin = symmetry.origin((bounds_min + bounds_max) * 0.5);
+            let symmetry_origin = symmetry.origin(self.symmetry_center());
             let inverses: Vec<_> = symmetry.transforms().iter().map(|transform| transform.inverse()).collect();
 
             // Copies can leave the source surface, within the same depth allowed for brush stamps

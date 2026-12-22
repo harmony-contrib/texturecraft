@@ -1,6 +1,7 @@
 //! App save/restart coverage, including offscreen rendering when explicitly requested
 
 use eframe::App as _;
+use eframe::Storage as _;
 use egui_kittest::Harness;
 use texturecraft_ui_egui::{TextureCraftApp, docking::Panel, state::Mode};
 
@@ -51,6 +52,31 @@ fn app_save_restores_both_customized_modes() {
     }
     assert_eq!(restarted.state().ui.dock, original.state().ui.dock);
     assert!(!restarted.state().ui.dock.is_open(Panel::MeshMapBakers));
+}
+
+/// The app's `save` writes the startup preferences into the settings JSON, so a restart reads them
+/// back. The eframe `save_on_suspend` seam that calls `save` on `suspended()` is covered in
+/// `eframe`'s `suspend_tests`; the real `Suspended` event and its storage write need the device.
+#[test]
+fn preferences_save_writes_them_for_restart() {
+    let mut storage = MemoryStorage::default();
+    let mut original = app(&storage, false);
+    {
+        let prefs = &mut original.state_mut().ui.prefs;
+        prefs.start_window = false;
+        prefs.language = "en".into();
+        prefs.recent_projects_limit = 7;
+    }
+    original.state_mut().save(&mut storage);
+    drop(original);
+
+    // The saved JSON is what the restarted app decodes; assert it carries the changed preferences.
+    let saved = storage.get_string("ui.json").expect("save writes the settings");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("save writes valid JSON");
+    let prefs = &saved["prefs"];
+    assert_eq!(prefs["start_window"], serde_json::json!(false), "Show at startup is persisted");
+    assert_eq!(prefs["recent_projects_limit"], serde_json::json!(7), "the recent projects limit is persisted");
+    assert_eq!(prefs["language"], serde_json::json!("en"), "the interface language is persisted");
 }
 
 #[test]

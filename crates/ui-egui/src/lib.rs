@@ -818,6 +818,13 @@ impl TextureCraftApp {
         }
     }
 
+    /// Write the UI state to its file at once, so a preference changed just before the app is force-stopped survives
+    pub(crate) fn persist_ui_state(&mut self) {
+        self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
+        self.ui_store.save_now(&self.ui);
+        self.report_ui_storage_warning();
+    }
+
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {
         const ERROR_SECONDS: f64 = 6.0;
         const NOTICE_SECONDS: f64 = 3.0;

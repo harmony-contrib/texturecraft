@@ -74,6 +74,15 @@ pub fn view_panel(id: &str) -> Option<Panel> {
     VIEWS.iter().find(|(v, _)| *v == id).map(|(_, p)| *p)
 }
 
+/// The mode to switch to when Window ▸ Views asks for `panel` in `current`: a bake panel the
+/// current mode hides opens in Baking. Other combinations keep the current restrictions, so a panel
+/// both Painting and Baking offer (History) never switches, as Rendering still lacks History.
+pub(crate) fn mode_for_panel(panel: Panel, current: crate::state::Mode) -> Option<crate::state::Mode> {
+    use crate::state::Mode;
+    let bake_only = panel.available_in(Mode::Baking) && !panel.available_in(Mode::Painting);
+    (bake_only && current != Mode::Baking).then_some(Mode::Baking)
+}
+
 impl Panel {
     /// Whether Window ▸ Views offers the panel in `mode`, as measured on the reference app: Baking
     /// has its own panels and lacks Assets, Export, Layers, Properties, Renderer Settings, Shader
@@ -753,6 +762,40 @@ mod tests {
         let keys = [key, Event::Text("b".into()), Event::Paste("pasted".into())];
         assert!(handed_on(true, &keys).is_empty(), "the field's keys are its own");
         assert_eq!(handed_on(false, &keys), keys, "with nothing focused they are the app's");
+    }
+
+    /// The mode/panel policy behind the Window ▸ Views bake entry: a bake panel requested from
+    /// another mode switches to Baking, while panels Baking does not own (History from Rendering)
+    /// keep their restriction. The real entry (`ui.view.bakeMaps` via `menus::invoke`) runs in
+    /// `tests/bake_view_menu.rs`, a separate process because a third in-process eframe harness
+    /// crashes this platform's headless teardown.
+    #[test]
+    fn mode_for_panel_switches_to_baking_for_bake_panels() {
+        use crate::state::Mode;
+
+        for panel in [Panel::MeshMapSettings, Panel::CommonSettings, Panel::MeshMapBakers, Panel::BakingLog] {
+            assert!(!panel.available_in(Mode::Painting), "{panel:?} is a bake panel");
+            assert!(panel.available_in(Mode::Baking), "{panel:?} exists in Baking");
+            for mode in [Mode::Painting, Mode::Rendering] {
+                assert_eq!(mode_for_panel(panel, mode), Some(Mode::Baking), "{mode:?} switches to Baking for {panel:?}");
+            }
+        }
+
+        // Panels that Baking does not offer keep the current restriction
+        for panel in [Panel::Layers, Panel::Properties] {
+            assert_eq!(mode_for_panel(panel, Mode::Painting), None, "{panel:?} is not reachable from Painting by switching");
+            assert_eq!(mode_for_panel(panel, Mode::Baking), None, "{panel:?} is not reachable from Baking either");
+        }
+
+        // History is offered by both Painting and Baking; asking for it in Rendering (which lacks it)
+        // does not switch to Baking, it keeps Rendering's restriction.
+        assert!(!Panel::History.available_in(Mode::Rendering));
+        assert_eq!(mode_for_panel(Panel::History, Mode::Rendering), None, "History keeps Rendering's restriction");
+
+        // The switch lands the panel frontmost in the bake dock
+        let mut dock = Dock::for_baking();
+        dock.focus(Panel::MeshMapSettings);
+        assert!(dock.is_visible(Panel::MeshMapSettings));
     }
 
     #[test]

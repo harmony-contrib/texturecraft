@@ -137,14 +137,15 @@ fn rand01(n: u32, k: u32) -> f32 {
 }
 
 impl Stroke {
-    pub fn new(settings: &BrushSettings, mesh: &Mesh) -> Stroke {
+    /// A stroke whose symmetry planes and radial axis pass through `center`
+    pub fn new_about(settings: &BrushSettings, mesh: &Mesh, center: Vec3) -> Stroke {
         let s = settings.sanitized();
         let (lo, hi) = mesh.bounds();
         let diag = (hi - lo).length().max(1e-4);
         Stroke {
             radius: s.size * diag,
             settings: s,
-            center: (lo + hi) * 0.5,
+            center,
             last: None,
             distance_since_stamp: 0.0,
             lazy: None,
@@ -152,6 +153,11 @@ impl Stroke {
             last_direction: None,
             stamps: Vec::new(),
         }
+    }
+
+    pub fn new(settings: &BrushSettings, mesh: &Mesh) -> Stroke {
+        let (lo, hi) = mesh.bounds();
+        Stroke::new_about(settings, mesh, (lo + hi) * 0.5)
     }
 
     /// Feed a pointer position (pixels) with pen pressure (1 for a mouse). Returns new stamps.

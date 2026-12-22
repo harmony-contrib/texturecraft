@@ -56,6 +56,12 @@ use crate::set_highlight::SetHighlight;
 use crate::subdivide::{self, Vertex};
 
 pub const MSAA: u32 = 4;
+/// Scene pass sample count for `backend`. OHOS GLES drops a multisampled pass that carries a
+/// depth attachment: its draws are recorded, but the colour target stays clear. Draw
+/// single-sample there instead of the multisampled target and its resolve.
+fn scene_samples(backend: wgpu::Backend) -> u32 {
+    if backend == wgpu::Backend::Gl && cfg!(target_env = "ohos") { 1 } else { MSAA }
+}
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Scene (pre tone mapping) format where float targets are renderable.
@@ -439,7 +445,7 @@ impl Tex {
     }
 
     /// The environment map, uploaded from the CPU and sampled, never drawn into. As a render target
-    /// it would need float color buffers, which GLES and WebGL2 may lack (see [`hdr_renderable`]).
+    /// it would need float color buffers, which GLES and WebGL2 may lack (see [`hdr_format_for_backend`]).
     fn environment(device: &wgpu::Device, w: u32, h: u32) -> Tex {
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
         Self::with_usage(device, "tc_env", w, h, wgpu::TextureFormat::Rgba16Float, ENV_LEVELS, usage)
@@ -664,6 +670,8 @@ pub struct Renderer {
     /// [`HDR_FORMAT`], or [`COLOR_FORMAT`] where float targets are not renderable (WebGL2
     /// without float color buffers).
     hdr_format: wgpu::TextureFormat,
+    /// Scene pass samples: [`MSAA`], or 1 where multisampled scene passes fail (OHOS GLES).
+    samples: u32,
     globals_bgl: wgpu::BindGroupLayout,
     set_bgl: wgpu::BindGroupLayout,
     blit_bgl: wgpu::BindGroupLayout,
@@ -908,18 +916,12 @@ fn depth_state(write: bool, compare: wgpu::CompareFunction) -> wgpu::DepthStenci
     }
 }
 
-/// Whether [`HDR_FORMAT`] works as an MSAA render target. Guaranteed on WebGPU and the native
-/// backends; WebGL2/GLES need float color buffer extensions, so probe there (wgpu-core reports the
-/// validation error synchronously, so the future is ready at once).
-fn hdr_renderable(device: &wgpu::Device) -> bool {
-    if device.adapter_info().backend != wgpu::Backend::Gl {
-        return true;
-    }
-
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let _probe = texture(device, "tc_probe", [1, 1], HDR_FORMAT, MSAA, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    let mut error = std::pin::pin!(scope.pop());
-    matches!(error.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())), std::task::Poll::Ready(None))
+/// The scene (pre tone mapping) target format for `backend`: GLES draws in [`COLOR_FORMAT`] (LDR),
+/// because a float MSAA target with a depth attachment and an RGBA8 resolve is not renderable
+/// there. WebGPU and the native backends keep [`HDR_FORMAT`]. The earlier probe only allocated a
+/// 1×1 texture without running a pass, so it could not catch the incomplete GLES framebuffer.
+fn hdr_format_for_backend(backend: wgpu::Backend) -> wgpu::TextureFormat {
+    if backend == wgpu::Backend::Gl { COLOR_FORMAT } else { HDR_FORMAT }
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -1131,8 +1133,9 @@ impl Renderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2],
         })];
 
-        // RGBA8 fallback clips bright highlights and dark gradients
-        let hdr_format = if hdr_renderable(device) { HDR_FORMAT } else { COLOR_FORMAT };
+        // RGBA8 fallback clips bright highlights and dark gradients; GLES cannot finish the float pass
+        let hdr_format = hdr_format_for_backend(device.adapter_info().backend);
+        let samples = scene_samples(device.adapter_info().backend);
         let hdr_target = |fragment_entry_point, blend| Some((fragment_entry_point, hdr_format, blend));
         let always = || Some(depth_state(false, wgpu::CompareFunction::Always));
         let mesh_pipeline = pipeline(
@@ -1143,7 +1146,7 @@ impl Renderer {
             "vs_mesh",
             &vertex_layout,
             hdr_target("fs_mesh", None),
-            MSAA,
+            samples,
             Some(depth_state(true, wgpu::CompareFunction::Less)),
         );
         let opaque_pipeline = pipeline(
@@ -1154,15 +1157,15 @@ impl Renderer {
             "vs_mesh",
             &vertex_layout,
             hdr_target("fs_opaque", None),
-            MSAA,
+            samples,
             Some(depth_state(true, wgpu::CompareFunction::Less)),
         );
-        let uv_pipeline = pipeline(device, "tc_uv", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_uv", None), MSAA, always());
+        let uv_pipeline = pipeline(device, "tc_uv", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_uv", None), samples, always());
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let wire_pipeline = pipeline(device, "tc_wire", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_wire", blend), MSAA, always());
+        let wire_pipeline = pipeline(device, "tc_wire", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_wire", blend), samples, always());
         let wire3d_depth = Some(depth_state(false, wgpu::CompareFunction::LessEqual));
         let wire3d_pipeline =
-            pipeline(device, "tc_wire3d", &layout, &module, "vs_wire3d", &vertex_layout, hdr_target("fs_wire3d", blend), MSAA, wire3d_depth.clone());
+            pipeline(device, "tc_wire3d", &layout, &module, "vs_wire3d", &vertex_layout, hdr_target("fs_wire3d", blend), samples, wire3d_depth.clone());
         let highlight_pipeline = pipeline(
             device,
             "tc_highlight",
@@ -1171,7 +1174,7 @@ impl Renderer {
             "vs_wire_highlight",
             &vertex_layout,
             hdr_target("fs_wire_highlight", blend),
-            MSAA,
+            samples,
             wire3d_depth.clone(),
         );
 
@@ -1192,7 +1195,7 @@ impl Renderer {
             "vs_bake_high",
             &high_layout,
             hdr_target("fs_bake_high", None),
-            MSAA,
+            samples,
             Some(depth_state(true, wgpu::CompareFunction::Less)),
         );
         let corner_layout = [Some(wgpu::VertexBufferLayout {
@@ -1208,7 +1211,7 @@ impl Renderer {
             "vs_bake_cage",
             &corner_layout,
             hdr_target("fs_bake_cage", blend),
-            MSAA,
+            samples,
             wire3d_depth.clone(),
         );
         let cage_wire_pipeline = pipeline(
@@ -1219,7 +1222,7 @@ impl Renderer {
             "vs_bake_cage_wire",
             &corner_layout,
             hdr_target("fs_wire_bake_cage", blend),
-            MSAA,
+            samples,
             wire3d_depth.clone(),
         );
         let cage_missing_seam_pipeline = pipeline(
@@ -1230,11 +1233,11 @@ impl Renderer {
             "vs_bake_cage_wire",
             &corner_layout,
             hdr_target("fs_wire_cage_missing_seam", blend),
-            MSAA,
+            samples,
             wire3d_depth.clone(),
         );
         let uv_missing_seam_pipeline =
-            pipeline(device, "tc_uv_missing_seam", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_wire_missing_seam", blend), MSAA, always());
+            pipeline(device, "tc_uv_missing_seam", &layout, &module, "vs_uv", &vertex_layout, hdr_target("fs_wire_missing_seam", blend), samples, always());
         let missing_seam_pipeline = pipeline(
             device,
             "tc_missing_seam",
@@ -1243,12 +1246,12 @@ impl Renderer {
             "vs_wire3d",
             &vertex_layout,
             hdr_target("fs_wire_missing_seam", blend),
-            MSAA,
+            samples,
             wire3d_depth.clone(),
         );
-        let bg_pipeline = pipeline(device, "tc_bg", &background_layout, &module, "vs_bg", &[], hdr_target("fs_bg", None), MSAA, always());
+        let bg_pipeline = pipeline(device, "tc_bg", &background_layout, &module, "vs_bg", &[], hdr_target("fs_bg", None), samples, always());
         let overlay_pipeline =
-            pipeline(device, "tc_overlay", &background_layout, &module, "vs_overlay", &vertex_layout, hdr_target("fs_overlay", blend), MSAA, wire3d_depth);
+            pipeline(device, "tc_overlay", &background_layout, &module, "vs_overlay", &vertex_layout, hdr_target("fs_overlay", blend), samples, wire3d_depth);
         let blit_pipeline = pipeline(device, "tc_blit", &blit_layout, &util_module, "vs_blit", &[], Some(("fs_blit", target_format, None)), 1, None);
         let post_pipeline = pipeline(device, "tc_post", &effect_layout, &post_module, "vs_full", &[], Some(("fs_post", COLOR_FORMAT, None)), 1, None);
         let bloom_pipelines = [("fs_bloom_pre", None), ("fs_bloom_down", None), ("fs_bloom_up", Some(ADDITIVE))].map(|(fragment_entry_point, blend)| {
@@ -1361,6 +1364,7 @@ impl Renderer {
         let mut renderer = Renderer {
             target_format,
             hdr_format,
+            samples,
             globals_bgl: globals_bind_group_layout,
             set_bgl: set_bind_group_layout,
             blit_bgl: blit_bind_group_layout,
@@ -2975,8 +2979,8 @@ impl Renderer {
         });
         ViewTargets {
             size,
-            msaa: target_view(device, "tc_msaa", size, self.hdr_format, MSAA),
-            depth: target_view(device, "tc_depth", size, DEPTH_FORMAT, MSAA),
+            msaa: target_view(device, "tc_msaa", size, self.hdr_format, self.samples),
+            depth: target_view(device, "tc_depth", size, DEPTH_FORMAT, self.samples),
             post_bg: self.fx_bind_group(device, &accum, &[], &post_buf),
             hdr,
             accum,
@@ -3493,14 +3497,17 @@ impl Renderer {
         highlight: Option<(&wgpu::RenderPipeline, usize)>,
         refraction_source: &wgpu::BindGroup,
     ) {
+        // Where multisampled passes fail (OHOS GLES) the scene draws into `resolve` itself
+        let multisampled = self.samples > 1;
+        let color = wgpu::RenderPassColorAttachment {
+            view: if multisampled { &targets.msaa } else { resolve },
+            resolve_target: multisampled.then_some(resolve),
+            depth_slice: None,
+            ops: wgpu::Operations { load: CLEAR, store: if multisampled { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store } },
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tc_view"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.msaa,
-                resolve_target: Some(resolve),
-                depth_slice: None,
-                ops: wgpu::Operations { load: CLEAR, store: wgpu::StoreOp::Discard },
-            })],
+            color_attachments: &[Some(color)],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
@@ -3779,6 +3786,16 @@ fn unsplittable_paint_is_out_of_memory<T>(result: Result<Result<T, String>, Stri
 mod tests {
     use super::*;
     use crate::headless::Headless;
+
+    /// The scene target: GLES draws in LDR because its float MSAA target with a depth attachment
+    /// and an RGBA8 resolve is not renderable; the other backends keep the HDR scene.
+    #[test]
+    fn gles_backend_uses_the_ldr_color_format() {
+        assert_eq!(hdr_format_for_backend(wgpu::Backend::Gl), COLOR_FORMAT);
+        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Metal, wgpu::Backend::Dx12, wgpu::Backend::BrowserWebGpu] {
+            assert_eq!(hdr_format_for_backend(backend), HDR_FORMAT, "{backend:?} keeps the HDR scene");
+        }
+    }
 
     #[test]
     fn neutral_texture_repeats_exact_texels_through_the_final_partial_band() {
