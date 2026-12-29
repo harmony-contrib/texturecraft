@@ -176,7 +176,9 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
 
     if let Some(panel) = crate::docking::view_panel(id) {
         let mode = if app.session.project_open { app.ui.mode } else { Mode::Painting };
-        return panel.available_in(mode);
+        // A bake panel is reachable from another mode by switching to Baking; keep that switch
+        // unavailable with no project (Baking needs one) and the other mode restrictions as they are.
+        return panel.available_in(mode) || (app.session.project_open && crate::docking::mode_for_panel(panel, mode).is_some());
     }
 
     if app.ui.mode != Mode::Painting && (id.starts_with("tool.") || id.starts_with("viewport.quickMask")) {
@@ -226,7 +228,13 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     if let Some(panel) = crate::docking::view_panel(id) {
-        if crate::rail_popup::is_rail_panel(panel) {
+        if let Some(mode) = crate::docking::mode_for_panel(panel, app.ui.mode) {
+            // The panel lives in the Baking dock: switch there first, then bring it to the front
+            // (focus, not toggle: it may already be open behind another tab).
+            app.ui.mode = mode;
+            app.ui.sync_mode_dock();
+            app.ui.dock.focus(panel);
+        } else if crate::rail_popup::is_rail_panel(panel) {
             crate::rail_popup::toggle(app, panel);
         } else {
             app.ui.dock.toggle(panel);

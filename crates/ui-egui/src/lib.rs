@@ -339,6 +339,8 @@ pub struct TextureCraftApp {
     pub ui: UiState,
     /// Where `ui` is saved between runs
     ui_store: ui_state_store::UiStateStore,
+    #[cfg(target_env = "ohos")]
+    sample_requested: bool,
     pub gpu: Option<gpu::GpuLink>,
     pub control: Option<std::sync::mpsc::Receiver<ControlRequest>>,
     /// Agents in the open window through the ArtCraft Launcher's switch (set by the host).
@@ -498,6 +500,12 @@ fn uses_wayland(ctx: &egui::Context) -> bool {
 }
 
 impl TextureCraftApp {
+    /// The OHOS host owns the background sample baker. Reuse any in-flight bake on Continue.
+    #[cfg(target_env = "ohos")]
+    pub fn take_sample_request(&mut self) -> bool {
+        std::mem::take(&mut self.sample_requested)
+    }
+
     /// The embedding host's name, or the name of this distribution.
     pub fn display_name(&self) -> &'static str {
         self.services.branding.map_or_else(os_window::name, |branding| branding.name)
@@ -579,6 +587,8 @@ impl TextureCraftApp {
             viewport_mesh_bounds: viewport_mesh_bounds::ViewportMeshBounds::default(),
             ui,
             ui_store,
+            #[cfg(target_env = "ohos")]
+            sample_requested: false,
             gpu,
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -816,6 +826,13 @@ impl TextureCraftApp {
             self.session.log.warn("UI", warning.clone());
             self.toast_sticky(warning);
         }
+    }
+
+    /// Write the UI state to its file at once, so a preference changed just before the app is force-stopped survives
+    pub(crate) fn persist_ui_state(&mut self) {
+        self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
+        self.ui_store.save_now(&self.ui);
+        self.report_ui_storage_warning();
     }
 
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {

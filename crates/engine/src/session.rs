@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, UvPaddingMode};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
@@ -794,6 +794,14 @@ impl Session {
         Ok(session)
     }
 
+    /// Whether this is the untouched project opened as `initial_id`: the user has not opened,
+    /// edited or started painting on it, so a delayed background result may replace it.
+    ///
+    /// A live stroke leaves `modified` false until it commits, so it is excluded explicitly.
+    pub fn is_untouched_initial_project(&self, initial_id: u64) -> bool {
+        self.project_id == initial_id && !self.modified && self.path.is_none() && !self.stroke_active()
+    }
+
     /// Replace this session with `next` (another project), keeping the viewport size, the
     /// user's brush presets, export presets and project templates and the tool settings.
     pub fn switch_to(&mut self, mut next: Session) {
@@ -883,6 +891,18 @@ impl Session {
     /// The active texture set index, clamped.
     pub fn ts(&self) -> usize {
         self.active_set.min(self.set_count().saturating_sub(1))
+    }
+
+    /// Bounds of the triangles the active texture set covers
+    pub fn active_bounds(&self) -> Option<(Vec3, Vec3)> {
+        let material = self.doc.project.texture_sets.get(self.ts())?.material;
+        self.mesh.bounds_of_material(material)
+    }
+
+    /// Center of the active texture set's part of the mesh: where the brush's mirror planes and radial axis cross by default, so a multi-part scene mirrors each part about itself
+    pub fn symmetry_center(&self) -> Vec3 {
+        let (lo, hi) = self.active_bounds().unwrap_or_else(|| self.mesh.bounds());
+        (lo + hi) * 0.5
     }
 
     pub fn selected_layer(&self) -> Option<LayerId> {

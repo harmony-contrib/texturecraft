@@ -195,6 +195,22 @@ fn a_mirror_copy_paints_exactly_where_its_stroke_does() {
 }
 
 #[test]
+fn a_mirror_copy_mirrors_the_active_part_of_a_multi_part_mesh() {
+    // The sample material ball sits above its pedestal in one mesh, so the whole mesh's center is
+    // below the ball's: mirroring about it would put the copy in the air under the ball
+    let mut session = session(primitives::material_ball());
+    execute(&mut session, "tool.brush", &json!({"symmetryY": true})).unwrap();
+    let on_ball = Vec3::new(0.3, 1.32 + 0.6, (1.0f32 - 0.3 * 0.3 - 0.6 * 0.6).sqrt());
+    let mirrored = Vec3::new(on_ball.x, 1.32 - 0.6, on_ball.z);
+    let at = screen(&session, on_ball);
+    execute(&mut session, "tool.stroke", &json!({"points": [[at.x, at.y]]})).unwrap();
+    session.update();
+
+    assert!(red_at(&session, on_ball), "the stroke on the upper half of the ball");
+    assert!(red_at(&session, mirrored), "its copy on the lower half of the ball");
+}
+
+#[test]
 fn a_copy_paints_on_a_curved_mesh_across_a_moved_plane() {
     let mut session = session(primitives::sphere(1.0, 48, 24));
     execute(&mut session, "tool.brush", &json!({"symmetryX": true, "symmetryOffset": [0.1, 0.0, 0.0]})).unwrap();

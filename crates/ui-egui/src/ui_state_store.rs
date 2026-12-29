@@ -49,7 +49,10 @@ impl UiStateStore {
         let saved = match &self.file {
             Some(file) => match read_bytes(file) {
                 Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                // Earlier builds without a state file kept the JSON in eframe's storage; it moves to the file on the next save
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    storage.and_then(|storage| storage.get_string(STORAGE_KEY)).map(String::into_bytes)
+                }
                 Err(error) => {
                     self.frozen = true;
                     self.warn(&format!(
@@ -94,25 +97,7 @@ impl UiStateStore {
             return;
         }
 
-        let json = match serde_json::to_string_pretty(ui) {
-            Ok(json) => json,
-            Err(error) => {
-                self.warn(&format!("Settings could not be encoded: {error}. The previous settings have been kept."));
-                return;
-            }
-        };
-        if json.len() as u64 > MAX_FILE_BYTES {
-            self.warn("Settings were not saved because they exceed the 16 MiB limit. Reduce their size and try again. The previous settings have been kept.");
-            return;
-        }
-
-        // JSON turns non-finite numbers into null; a dock can also silently fall back during decoding
-        if !serde_json::from_str::<UiState>(&json).as_ref().is_ok_and(fully_read) {
-            self.warn(
-                "Settings were not saved because they would not read back. Reset invalid view settings and try again. The previous settings have been kept.",
-            );
-            return;
-        }
+        let Some(json) = self.encode(ui) else { return };
 
         if let Some((bytes, extension)) = self.unreadable.take()
             && !self.keep_unreadable(&bytes, extension, storage)
@@ -128,11 +113,67 @@ impl UiStateStore {
         };
         if saved {
             storage.remove_string(RON_STORAGE_KEY);
+            if self.file.is_some() {
+                storage.remove_string(STORAGE_KEY);
+            }
             self.warning = None;
             self.last_warning = None;
         } else {
             self.warn("Settings could not be saved. Check free space and write access, or browser storage permissions and quota. The previous settings have been kept; saving will be retried.");
         }
+    }
+
+    /// Write `ui` to the state file at once, so a preference changed just before the app is force-stopped survives;
+    /// returns whether it was written. Without a state file the regular save writes it.
+    pub fn save_now(&mut self, ui: &UiState) -> bool {
+        if self.frozen {
+            return false;
+        }
+
+        let Some(file) = self.file.clone() else { return false };
+        let Some(json) = self.encode(ui) else { return false };
+
+        if let Some((bytes, extension)) = self.unreadable.take()
+            && !keep_file_copy(&file, &bytes, extension)
+        {
+            self.unreadable = Some((bytes, extension));
+            self.frozen = true;
+            self.warn("The previous settings could not be backed up. Saving is disabled for this session. Check free space and access, move existing unreadable backups to a safe place, then restart.");
+            return false;
+        }
+
+        if write_file(&file, json.as_bytes()) {
+            self.warning = None;
+            self.last_warning = None;
+            true
+        } else {
+            self.warn("Settings could not be saved. Check free space and write access. The previous settings have been kept; saving will be retried.");
+            false
+        }
+    }
+
+    /// `ui` as JSON that reads back fully, warning and returning None when it cannot be saved
+    fn encode(&mut self, ui: &UiState) -> Option<String> {
+        let json = match serde_json::to_string_pretty(ui) {
+            Ok(json) => json,
+            Err(error) => {
+                self.warn(&format!("Settings could not be encoded: {error}. The previous settings have been kept."));
+                return None;
+            }
+        };
+        if json.len() as u64 > MAX_FILE_BYTES {
+            self.warn("Settings were not saved because they exceed the 16 MiB limit. Reduce their size and try again. The previous settings have been kept.");
+            return None;
+        }
+
+        // JSON turns non-finite numbers into null; a dock can also silently fall back during decoding
+        if !serde_json::from_str::<UiState>(&json).as_ref().is_ok_and(fully_read) {
+            self.warn(
+                "Settings were not saved because they would not read back. Reset invalid view settings and try again. The previous settings have been kept.",
+            );
+            return None;
+        }
+        Some(json)
     }
 
     /// A new storage warning for the app to show once, until saving succeeds again
@@ -345,6 +386,42 @@ pub(crate) mod tests {
                 assert_eq!(restarted, ui, "{file:?}");
             }
         }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_preference_saved_at_once_survives_a_force_stop() {
+        let folder = test_folder("save-now");
+        let file = folder.join("ui.json");
+        let mut ui = UiState::default();
+        ui.prefs.start_window = false;
+        let mut store = UiStateStore::new(Some(file.clone()));
+
+        assert!(store.save_now(&ui), "the changed preference is written at once");
+        assert!(!store.save_now(&UiState { uv_pan: [f32::NAN, 0.0], ..UiState::default() }), "a state that would not read back is not written");
+
+        let restarted = UiStateStore::new(Some(file)).load(None).expect("the written state loads without eframe's storage flush");
+        assert!(!restarted.prefs.start_window, "the changed preference is kept, not the default or the rejected write");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_state_earlier_builds_kept_in_storage_moves_to_the_file() {
+        let folder = test_folder("migrate");
+        let file = folder.join("ui.json");
+        let mut earlier = UiState::default();
+        earlier.prefs.start_window = false;
+        let mut storage = MemoryStorage::default();
+        UiStateStore::default().save(&earlier, &mut storage);
+        assert!(storage.values.contains_key(STORAGE_KEY), "earlier builds stored the state in eframe's storage");
+
+        let mut store = UiStateStore::new(Some(file.clone()));
+        let loaded = store.load(Some(&storage)).expect("the earlier state loads without a file");
+        assert_eq!(loaded, earlier);
+        store.save(&loaded, &mut storage);
+
+        assert_eq!(read(&file), Some(earlier), "the next save writes the file");
+        assert!(!storage.values.contains_key(STORAGE_KEY), "and drops the storage copy");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

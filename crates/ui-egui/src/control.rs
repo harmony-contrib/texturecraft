@@ -510,6 +510,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     app.ui = ui;
                     app.reschedule_autosave_if_changed(previous_autosave_minutes);
                     app.ui.prefs.apply_resource_limits();
+                    app.persist_ui_state();
                     ok(Value::Null)
                 }
                 Err(error) => err(format!("invalid UI state: {error}")),

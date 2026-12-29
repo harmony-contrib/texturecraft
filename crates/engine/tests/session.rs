@@ -1955,3 +1955,20 @@ fn a_full_history_still_counts_each_new_step() {
     assert_eq!(session.history_labels(), labels);
     assert_eq!(session.steps_added(), added);
 }
+
+/// A delayed background result may adopt only the untouched project it replaced: one the user
+/// opened, edited or gave a path is kept.
+#[test]
+fn only_the_untouched_initial_project_is_adoptable() {
+    let mut s = Session::closed().unwrap();
+    let initial = s.project_id;
+    assert!(s.is_untouched_initial_project(initial), "the fresh initial project may be replaced");
+    assert!(!s.is_untouched_initial_project(initial + 1), "a project opened under another id is kept");
+
+    s.modified = true;
+    assert!(!s.is_untouched_initial_project(initial), "an edited project is kept");
+    s.modified = false;
+
+    s.path = Some("painted.tcraft".into());
+    assert!(!s.is_untouched_initial_project(initial), "an opened project is kept");
+}

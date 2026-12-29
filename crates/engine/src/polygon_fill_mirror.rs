@@ -23,7 +23,7 @@ impl Session {
         let mesh = &self.mesh;
         let (low, high) = mesh.bounds();
         let tolerance = (high - low).length() * MIRROR_TOLERANCE;
-        let origin = symmetry.origin((low + high) * 0.5);
+        let origin = symmetry.origin(self.symmetry_center());
         let corners = |triangle: u32| {
             let [first, second, third] = mesh.tri(triangle as usize)?;
             Some([*mesh.positions.get(first)?, *mesh.positions.get(second)?, *mesh.positions.get(third)?])

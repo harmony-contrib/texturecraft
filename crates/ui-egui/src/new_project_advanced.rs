@@ -66,9 +66,14 @@ fn next_request_id() -> u64 {
     NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-fn close(app: &mut TextureCraftApp) {
+/// Close the form; Cancel from the start window leaves no project, so the start window comes back
+/// instead of an empty canvas. After a successful create a project is open, so it stays closed.
+pub(crate) fn close(app: &mut TextureCraftApp) {
     app.ui.windows.new_project = false;
     app.ui.new_project.clear_mesh();
+    if !app.session.project_open {
+        app.ui.windows.start = true;
+    }
 }
 
 /// The New project dialog.
